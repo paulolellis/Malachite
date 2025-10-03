@@ -26,7 +26,12 @@ def train_whitebox(data_path="pairs.jsonl",
     if verbose:
         print(f"[whitebox] using batch size: {bsz}")
 
-    dl = DataLoader(samples, batch_size=bsz, shuffle=True, drop_last=False)
+    # patch lellis
+    # dl = DataLoader(samples, batch_size=bsz, shuffle=True, drop_last=False)
+    dl = DataLoader(samples, batch_size=bsz, shuffle=True, drop_last=False,
+                    num_workers=0, pin_memory=False)
+    import torch; torch.set_num_threads(1)
+
     model = SentenceTransformer(base, device=device)
     loss = losses.MultipleNegativesRankingLoss(model)
 

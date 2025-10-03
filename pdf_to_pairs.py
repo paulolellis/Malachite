@@ -1,63 +1,58 @@
 
-import os, json, re, sys
-from typing import List, Dict
-import PyPDF2
+import os, json, argparse
+from pdf_utils import extract_pages, split_chunks
 
-def read_pdf(path: str) -> str:
-    try:
-        reader = PyPDF2.PdfReader(open(path, "rb"))
-    except Exception as e:
-        print(f"[pdf] ERROR opening {path}: {e}", file=sys.stderr)
-        return ""
-    texts = []
-    for i in range(len(reader.pages)):
-        try:
-            t = reader.pages[i].extract_text() or ""
-        except Exception as e:
-            print(f"[pdf] WARN extracting page {i} of {path}: {e}", file=sys.stderr)
-            t = ""
-        texts.append(t)
-    return "\n".join(texts)
-
-def chunk(text: str, max_chars: int = 2000):
-    parts = re.split(r"(?<=[.!?])\s+|\n{2,}", text)
-    chunks = []
-    cur = ""
-    for p in parts:
-        if len(cur) + len(p) > max_chars and cur:
-            chunks.append(cur.strip())
-            cur = p
-        else:
-            cur = (cur + " " + p).strip()
-    if cur:
-        chunks.append(cur.strip())
-    return [c for c in chunks if len(c) >= 200]
-
-def make_pairs_from_pdfs(pdf_paths, out_path: str = "pairs.jsonl") -> None:
+def make_pairs_from_pdfs(pdf_paths, out_path="pairs.jsonl",
+                         backend="auto",
+                         page_mode=False,
+                         max_chars=3000, min_chars=200, overlap=0,
+                         split_regex=r"(?<=[.!?])\s+|\n{2,}",
+                         preview=2):
     rows = []
     total_chunks = 0
     for p in pdf_paths:
-        raw = read_pdf(p)
-        if not raw.strip():
-            print(f"[pdf] WARN no text extracted from {p}. If this is a scanned PDF, run OCR first (e.g., ocrmypdf).")
+        pages = extract_pages(p, backend=backend)
+        if not any(pages):
+            print(f"[pdf] WARN: no text from {p}. If scanned, run OCR.")
             continue
-        ch = chunk(raw, max_chars=3000)
-        total_chunks += len(ch)
-        print(f"[pdf] {p}: extracted {len(ch)} chunks")
-        for c in ch:
+        print(f"[pdf] {p}: {len(pages)} pages extracted")
+
+        if page_mode:
+            # one chunk per page
+            chs = [pg for pg in pages if len(pg) >= min_chars]
+        else:
+            # join and split by regex boundaries
+            text = "\n\n".join(pages)
+            chs = split_chunks(text, max_chars=max_chars, min_chars=min_chars, overlap=overlap, split_regex=split_regex)
+
+        total_chunks += len(chs)
+        print(f"[pdf] {p}: created {len(chs)} chunks")
+        for c in chs:
             q = " ".join(c.split()[:15])
             rows.append({"query": q, "pos_doc": c})
+
+        # preview
+        for i, c in enumerate(chs[:preview]):
+            print(f"[pdf] sample[{i}] {c[:120].replace('\n',' ')}...")
+
     if not rows:
-        print("[pdf] No pairs created. Ensure PDFs contain selectable text or run OCR.")
+        print("[pdf] No pairs created.")
     with open(out_path, "w", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    print(f"[pdf] Wrote {len(rows)} pairs to {out_path} (from {len(pdf_paths)} PDFs, {total_chunks} chunks).")
+    print(f"[pdf] Wrote {len(rows)} pairs to {out_path} (from {len(pdf_paths)} PDFs, total_chunks={total_chunks}).")
 
 if __name__ == "__main__":
-    import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pdfs", nargs="+", required=True, help="Paths to PDF files")
-    ap.add_argument("--out", default="pairs.jsonl", help="Output JSONL")
+    ap.add_argument("--pdfs", nargs="+", required=True)
+    ap.add_argument("--out", default="pairs.jsonl")
+    ap.add_argument("--backend", default="auto", choices=["auto","pypdf","pdfminer","pymupdf"])
+    ap.add_argument("--page_mode", action="store_true", help="one chunk per page")
+    ap.add_argument("--max_chars", type=int, default=3000)
+    ap.add_argument("--min_chars", type=int, default=200)
+    ap.add_argument("--overlap", type=int, default=0)
+    ap.add_argument("--split_regex", default=r"(?<=[.!?])\s+|\n{2,}")
+    ap.add_argument("--preview", type=int, default=2)
     args = ap.parse_args()
-    make_pairs_from_pdfs(args.pdfs, args.out)
+    make_pairs_from_pdfs(args.pdfs, args.out, args.backend, args.page_mode,
+                         args.max_chars, args.min_chars, args.overlap, args.split_regex, args.preview)

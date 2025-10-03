@@ -1,6 +1,1 @@
-torch
-sentence-transformers
-faiss-cpu
-numpy
-requests
-PyPDF2
+pdfminer.six
